@@ -3,6 +3,8 @@ package local.hp40a.voicebridge;
 import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -21,6 +23,7 @@ public class VoiceBridgeService extends AccessibilityService {
     private static final Pattern FINAL_SPEECH_PATTERN =
             Pattern.compile("state\\[FINAL_RESULT\\].*recognized_speech:\\s*\"([^\"]+)\"");
 
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile boolean running = false;
     private Thread logThread;
 
@@ -83,7 +86,9 @@ public class VoiceBridgeService extends AccessibilityService {
                         continue;
                     }
 
-                    if (line.contains("LauncherBridgeActivity: Received intent")
+                    // Khớp cả định dạng brief có PID: D/LauncherBridgeActivity(12749): Received intent:
+                    if (line.contains("LauncherBridgeActivity")
+                            && line.contains("Received intent:")
                             && line.contains("launch=voice")) {
                         long now = System.currentTimeMillis();
                         if (lastQuery != null
@@ -95,7 +100,9 @@ public class VoiceBridgeService extends AccessibilityService {
 
                             String cleaned = cleanQuery(rawQuery);
                             if (!cleaned.isEmpty()) {
-                                openSmartTubeSearch(cleaned);
+                                Log.i(TAG, "Scheduling SmartTube search: " + cleaned);
+                                // Chờ 300ms để bridge_mod chạy xong, không đè ô tìm kiếm trống lên kết quả
+                                mainHandler.postDelayed(() -> openSmartTubeSearch(cleaned), 300L);
                             } else {
                                 Log.d(TAG, "Skipped open-only command: " + rawQuery);
                             }
