@@ -30,7 +30,10 @@ public class VoiceBridgeService extends AccessibilityService {
     private String lastQuery = null;
     private long lastQueryTime = 0L;
     private long lastLaunchTime = 0L;
+
     private volatile long pendingCloseSearchUntil = 0L;
+    private volatile String pendingSearchQuery = null;
+    private volatile long pendingSearchUntil = 0L;
 
     @Override
     protected void onServiceConnected() {
@@ -44,18 +47,31 @@ public class VoiceBridgeService extends AccessibilityService {
         if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             return;
         }
-        long now = System.currentTimeMillis();
-        if (now > pendingCloseSearchUntil) {
-            return;
-        }
         CharSequence pkg = event.getPackageName();
         CharSequence cls = event.getClassName();
-        if (pkg != null && cls != null
-                && SMARTTUBE_PKG.equals(pkg.toString())
-                && cls.toString().contains("SearchTagsActivity")) {
+        if (pkg == null || cls == null
+                || !SMARTTUBE_PKG.equals(pkg.toString())
+                || !cls.toString().contains("SearchTagsActivity")) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+
+        // 1. Nếu là lệnh "Mở YouTube" -> bấm BACK 1 lần về Trang chủ
+        if (now <= pendingCloseSearchUntil) {
             pendingCloseSearchUntil = 0L;
-            Log.i(TAG, "Detected SearchTagsActivity after 'Mở YouTube', pressing BACK once");
+            Log.i(TAG, "SearchTagsActivity opened for 'Mở YouTube', pressing BACK once");
             mainHandler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_BACK), 150L);
+            return;
+        }
+
+        // 2. Nếu là lệnh tìm kiếm -> đợi đúng lúc SearchTagsActivity vừa hiện rồi mới bắn kết quả
+        String query = pendingSearchQuery;
+        if (query != null && now <= pendingSearchUntil) {
+            pendingSearchQuery = null;
+            pendingSearchUntil = 0L;
+            Log.i(TAG, "SearchTagsActivity opened, launching search: " + query);
+            mainHandler.postDelayed(() -> openSmartTubeSearch(query), 150L);
         }
     }
 
@@ -117,11 +133,13 @@ public class VoiceBridgeService extends AccessibilityService {
                             String cleaned = cleanQuery(rawQuery);
                             if (!cleaned.isEmpty()) {
                                 pendingCloseSearchUntil = 0L;
-                                Log.i(TAG, "Scheduling SmartTube search: " + cleaned);
-                                mainHandler.postDelayed(() -> openSmartTubeSearch(cleaned), 300L);
+                                pendingSearchQuery = cleaned;
+                                pendingSearchUntil = now + 6000L;
+                                Log.i(TAG, "Armed search on SearchTagsActivity: " + cleaned);
                             } else {
-                                // Chờ SearchTagsActivity hiện ra rồi tự bấm BACK 1 lần về Trang chủ
-                                pendingCloseSearchUntil = now + 5000L;
+                                pendingSearchQuery = null;
+                                pendingSearchUntil = 0L;
+                                pendingCloseSearchUntil = now + 6000L;
                                 Log.i(TAG, "Armed BACK-to-Home for: " + rawQuery);
                             }
                         }
