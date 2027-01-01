@@ -86,7 +86,6 @@ public class VoiceBridgeService extends AccessibilityService {
                         continue;
                     }
 
-                    // Khớp cả định dạng brief có PID: D/LauncherBridgeActivity(12749): Received intent:
                     if (line.contains("LauncherBridgeActivity")
                             && line.contains("Received intent:")
                             && line.contains("launch=voice")) {
@@ -101,10 +100,10 @@ public class VoiceBridgeService extends AccessibilityService {
                             String cleaned = cleanQuery(rawQuery);
                             if (!cleaned.isEmpty()) {
                                 Log.i(TAG, "Scheduling SmartTube search: " + cleaned);
-                                // Chờ 300ms để bridge_mod chạy xong, không đè ô tìm kiếm trống lên kết quả
                                 mainHandler.postDelayed(() -> openSmartTubeSearch(cleaned), 300L);
                             } else {
-                                Log.d(TAG, "Skipped open-only command: " + rawQuery);
+                                Log.i(TAG, "Scheduling SmartTube home for: " + rawQuery);
+                                mainHandler.postDelayed(this::openSmartTubeHome, 300L);
                             }
                         }
                     }
@@ -149,7 +148,20 @@ public class VoiceBridgeService extends AccessibilityService {
             startActivity(intent);
             Log.i(TAG, "Launched SmartTube search: " + query);
         } catch (Exception e) {
-            Log.e(TAG, "Failed to launch SmartTube", e);
+            Log.e(TAG, "Failed to launch SmartTube search", e);
+        }
+    }
+
+    private void openSmartTubeHome() {
+        try {
+            Intent intent = getPackageManager().getLaunchIntentForPackage(SMARTTUBE_PKG);
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                startActivity(intent);
+                Log.i(TAG, "Launched SmartTube home");
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to launch SmartTube home", e);
         }
     }
 }
