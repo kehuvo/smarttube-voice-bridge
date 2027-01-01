@@ -1,7 +1,6 @@
 package local.hp40a.voicebridge;
 
 import android.accessibilityservice.AccessibilityService;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
@@ -19,7 +18,6 @@ import java.util.regex.Pattern;
 public class VoiceBridgeService extends AccessibilityService {
     private static final String TAG = "VoiceBridge";
     private static final String SMARTTUBE_PKG = "org.smarttube.stable";
-    private static final String SMARTTUBE_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity";
     private static final long MAX_AGE_MS = 10000L;
 
     private static final Pattern FINAL_SPEECH_PATTERN =
@@ -32,6 +30,7 @@ public class VoiceBridgeService extends AccessibilityService {
     private String lastQuery = null;
     private long lastQueryTime = 0L;
     private long lastLaunchTime = 0L;
+    private volatile long pendingCloseSearchUntil = 0L;
 
     @Override
     protected void onServiceConnected() {
@@ -42,6 +41,22 @@ public class VoiceBridgeService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now > pendingCloseSearchUntil) {
+            return;
+        }
+        CharSequence pkg = event.getPackageName();
+        CharSequence cls = event.getClassName();
+        if (pkg != null && cls != null
+                && SMARTTUBE_PKG.equals(pkg.toString())
+                && cls.toString().contains("SearchTagsActivity")) {
+            pendingCloseSearchUntil = 0L;
+            Log.i(TAG, "Detected SearchTagsActivity after 'Mở YouTube', pressing BACK once");
+            mainHandler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_BACK), 150L);
+        }
     }
 
     @Override
@@ -101,11 +116,13 @@ public class VoiceBridgeService extends AccessibilityService {
 
                             String cleaned = cleanQuery(rawQuery);
                             if (!cleaned.isEmpty()) {
+                                pendingCloseSearchUntil = 0L;
                                 Log.i(TAG, "Scheduling SmartTube search: " + cleaned);
                                 mainHandler.postDelayed(() -> openSmartTubeSearch(cleaned), 300L);
                             } else {
-                                Log.i(TAG, "Scheduling SmartTube home for: " + rawQuery);
-                                mainHandler.postDelayed(this::openSmartTubeHome, 1200L);
+                                // Chờ SearchTagsActivity hiện ra rồi tự bấm BACK 1 lần về Trang chủ
+                                pendingCloseSearchUntil = now + 5000L;
+                                Log.i(TAG, "Armed BACK-to-Home for: " + rawQuery);
                             }
                         }
                     }
@@ -151,19 +168,6 @@ public class VoiceBridgeService extends AccessibilityService {
             Log.i(TAG, "Launched SmartTube search: " + query);
         } catch (Exception e) {
             Log.e(TAG, "Failed to launch SmartTube search", e);
-        }
-    }
-
-    private void openSmartTubeHome() {
-        try {
-            Intent intent = new Intent(Intent.ACTION_MAIN);
-            intent.addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
-            intent.setComponent(new ComponentName(SMARTTUBE_PKG, SMARTTUBE_ACTIVITY));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivity(intent);
-            Log.i(TAG, "Launched SmartTube home");
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to launch SmartTube home", e);
         }
     }
 }
