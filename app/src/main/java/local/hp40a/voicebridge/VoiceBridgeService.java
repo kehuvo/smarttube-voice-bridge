@@ -105,7 +105,7 @@ public class VoiceBridgeService extends AccessibilityService {
                                 mainHandler.postDelayed(() -> openSmartTubeSearch(cleaned), 300L);
                             } else {
                                 Log.i(TAG, "Scheduling SmartTube home for: " + rawQuery);
-                                mainHandler.postDelayed(this::openSmartTubeHome, 450L);
+                                mainHandler.postDelayed(this::openSmartTubeHome, 1200L);
                             }
                         }
                     }
