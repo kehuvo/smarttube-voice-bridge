@@ -29,9 +29,9 @@ public class VoiceBridgeService extends AccessibilityService {
     private volatile boolean running = false;
     private Thread logThread;
 
-    private String lastQuery = null;
-    private long lastQueryTime = 0L;
-    private long lastLaunchTime = 0L;
+    private volatile String lastQuery = null;
+    private volatile long lastQueryTime = 0L;
+    private volatile long lastLaunchTime = 0L;
 
     private volatile long pendingCloseSearchUntil = 0L;
     private volatile long pendingRelaunchHomeUntil = 0L;
@@ -59,6 +59,25 @@ public class VoiceBridgeService extends AccessibilityService {
         String cls = clsSeq != null ? clsSeq.toString() : "";
         long now = System.currentTimeMillis();
 
+        // 0. Trường hợp Katniss mở EntityDetailsActivity của TV Launcher thay vì bridge_mod
+        if ("com.google.android.tvlauncher".equals(pkg)
+                && cls.contains("EntityDetailsActivity")) {
+            String q = lastQuery;
+            if (q != null && (now - lastQueryTime) <= MAX_AGE_MS && (now - lastLaunchTime) > 1500L) {
+                lastQuery = null;
+                lastLaunchTime = now;
+                String cleaned = cleanQuery(q);
+                if (!cleaned.isEmpty()) {
+                    Log.i(TAG, "Intercepted EntityDetailsActivity, launching SmartTube search: " + cleaned);
+                    mainHandler.postDelayed(() -> openSmartTubeSearch(cleaned), 100L);
+                } else {
+                    Log.i(TAG, "Intercepted EntityDetailsActivity, launching SmartTube home");
+                    mainHandler.postDelayed(this::openSmartTubeHome, 100L);
+                }
+            }
+            return;
+        }
+
         // 3. Nếu sau khi bấm BACK mà bị văng ra ngoài SmartTube (Home box) -> mở lại Trang chủ SmartTube sạch
         if (now <= pendingRelaunchHomeUntil && !SMARTTUBE_PKG.equals(pkg)) {
             pendingRelaunchHomeUntil = 0L;
@@ -68,7 +87,6 @@ public class VoiceBridgeService extends AccessibilityService {
         }
 
         if (!SMARTTUBE_PKG.equals(pkg) || !cls.contains("SearchTagsActivity")) {
-            // Nếu đã về BrowseActivity của SmartTube thì hủy cờ mở lại
             if (SMARTTUBE_PKG.equals(pkg) && cls.contains("BrowseActivity")) {
                 pendingRelaunchHomeUntil = 0L;
             }
