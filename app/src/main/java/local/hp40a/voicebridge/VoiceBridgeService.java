@@ -21,11 +21,44 @@ public class VoiceBridgeService extends AccessibilityService {
     private static final String SMARTTUBE_PKG = "org.smarttube.stable";
     private static final String SMARTTUBE_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity";
     private static final long MAX_AGE_MS = 10000L;
+    private static final long RESTART_DELAY_MS = 3000L;
 
     private static final Pattern FINAL_SPEECH_PATTERN =
             Pattern.compile("state\\[FINAL_RESULT\\].*recognized_speech:\\s*\"([^\"]+)\"");
 
+    private static final String[] HOME_PHRASES = {
+            "youtube",
+            "mở youtube",
+            "bật youtube",
+            "vào youtube",
+            "xem youtube",
+            "mở ứng dụng youtube",
+            "mở ứng dụng youtube lên",
+            "cho tôi xem youtube"
+    };
+
+    private static final String[] STRIP_SUFFIXES = {
+            " ở trên youtube",
+            " trên youtube",
+            " bằng youtube"
+    };
+
+    private static final String[] STRIP_PREFIXES = {
+            "tìm kiếm ",
+            "tìm ",
+            "mở bài hát ",
+            "mở bài ",
+            "phát bài hát ",
+            "phát bài ",
+            "phát video ",
+            "phát nhạc ",
+            "phát ",
+            "xem video ",
+            "xem "
+    };
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean destroyed = false;
     private volatile boolean running = false;
     private Thread logThread;
 
@@ -41,6 +74,7 @@ public class VoiceBridgeService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        destroyed = false;
         Log.i(TAG, "Service connected, starting logcat watcher");
         startWatcher();
     }
@@ -97,7 +131,7 @@ public class VoiceBridgeService extends AccessibilityService {
         if (now <= pendingCloseSearchUntil) {
             pendingCloseSearchUntil = 0L;
             pendingRelaunchHomeUntil = now + 1500L;
-            Log.i(TAG, "SearchTagsActivity opened for 'Mở YouTube', pressing BACK once");
+            Log.i(TAG, "SearchTagsActivity opened for home command, pressing BACK once");
             mainHandler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_BACK), 150L);
             return;
         }
@@ -118,7 +152,9 @@ public class VoiceBridgeService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         running = false;
+        mainHandler.removeCallbacksAndMessages(null);
         if (logThread != null) {
             logThread.interrupt();
         }
@@ -126,7 +162,7 @@ public class VoiceBridgeService extends AccessibilityService {
     }
 
     private void startWatcher() {
-        if (running) return;
+        if (destroyed || running) return;
         running = true;
 
         logThread = new Thread(() -> {
@@ -144,7 +180,7 @@ public class VoiceBridgeService extends AccessibilityService {
                         new InputStreamReader(process.getInputStream(), "UTF-8"));
                 String line;
 
-                while (running && (line = reader.readLine()) != null) {
+                while (!destroyed && running && (line = reader.readLine()) != null) {
                     Matcher m = FINAL_SPEECH_PATTERN.matcher(line);
                     if (m.find()) {
                         String text = m.group(1).trim();
@@ -190,6 +226,10 @@ public class VoiceBridgeService extends AccessibilityService {
                     process.destroy();
                 }
                 running = false;
+                if (!destroyed) {
+                    Log.w(TAG, "Watcher stopped unexpectedly, restarting in " + RESTART_DELAY_MS + "ms");
+                    mainHandler.postDelayed(this::startWatcher, RESTART_DELAY_MS);
+                }
             }
         });
         logThread.setDaemon(true);
@@ -197,19 +237,39 @@ public class VoiceBridgeService extends AccessibilityService {
     }
 
     private String cleanQuery(String input) {
-        String s = input.trim();
+        String s = input.trim().replaceAll("[.,!?]+$", "").trim();
         String lower = s.toLowerCase(Locale.ROOT);
 
-        if (lower.equals("youtube")
-                || lower.equals("mở youtube")
-                || lower.equals("mở ứng dụng youtube")
-                || lower.equals("bật youtube")) {
-            return "";
+        for (String home : HOME_PHRASES) {
+            if (lower.equals(home)) {
+                return "";
+            }
         }
 
-        if (lower.endsWith(" trên youtube")) {
-            s = s.substring(0, s.length() - " trên youtube".length()).trim();
+        for (String suffix : STRIP_SUFFIXES) {
+            if (lower.endsWith(suffix)) {
+                s = s.substring(0, s.length() - suffix.length()).trim();
+                lower = s.toLowerCase(Locale.ROOT);
+                break;
+            }
         }
+
+        for (String home : HOME_PHRASES) {
+            if (lower.equals(home)) {
+                return "";
+            }
+        }
+
+        for (String prefix : STRIP_PREFIXES) {
+            if (lower.startsWith(prefix)) {
+                String candidate = s.substring(prefix.length()).trim();
+                if (!candidate.isEmpty()) {
+                    s = candidate;
+                }
+                break;
+            }
+        }
+
         return s;
     }
 
